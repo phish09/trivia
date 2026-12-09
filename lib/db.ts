@@ -1,11 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { REALTIME_EVENTS_PER_SECOND } from "./constants";
 
-function getRequiredEnvVar(key: string): string {
-  const value = process.env[key];
+function requireEnv(name: string, value: string | undefined): string {
   if (!value) {
     throw new Error(
-      `Missing required environment variable: ${key}\n\n` +
+      `Missing required environment variable: ${name}\n\n` +
       `Add it to .env.local, then restart the dev server:\n` +
       `- NEXT_PUBLIC_SUPABASE_URL\n` +
       `- NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -15,15 +14,15 @@ function getRequiredEnvVar(key: string): string {
 }
 
 function getSupabaseUrl(): string {
-  const url = getRequiredEnvVar("NEXT_PUBLIC_SUPABASE_URL");
+  const url = requireEnv("NEXT_PUBLIC_SUPABASE_URL", process.env.NEXT_PUBLIC_SUPABASE_URL);
   if (!url.startsWith("https://") || !url.includes(".supabase.co")) {
-    console.warn(`Warning: Supabase URL format may be incorrect: ${url}`);
+    console.warn("Warning: NEXT_PUBLIC_SUPABASE_URL does not look like a Supabase project URL.");
   }
   return url;
 }
 
 function getSupabaseAnonKey(): string {
-  return getRequiredEnvVar("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  return requireEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 }
 
 export function getSupabaseClient() {
