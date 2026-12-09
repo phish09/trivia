@@ -149,7 +149,7 @@ function JoinForm() {
       // Track player join (only for new players)
       if (isNewPlayer) {
         try {
-          const game = await getGame(code);
+          const game = await getGame(code, { view: "board" });
           trackPlayerJoined(game.gameType, true);
         } catch (err) {
           // If we can't get game info, track without game type

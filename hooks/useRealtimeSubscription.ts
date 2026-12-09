@@ -78,18 +78,14 @@ export function useRealtimeSubscription({
       .on(
         'postgres_changes',
         {
-          event: '*', // Listen to INSERT, UPDATE, DELETE
+          event: 'INSERT',
           schema: 'public',
           table: 'player_answers',
-          // No filter - Supabase Realtime doesn't support IN operator
-          // We'll filter client-side in the callback
         },
         (payload) => {
-          // Filter client-side: only reload if this answer is for one of our questions
-          const questionId = (payload.new as any)?.question_id || (payload.old as any)?.question_id;
-          
+          // New submissions only. Scoring updates would reload the whole game once per player.
+          const questionId = (payload.new as { question_id?: string })?.question_id;
           if (questionId && (questionIds.size === 0 || questionIds.has(questionId))) {
-            // Player answer changed - use normal debounce (less critical than host actions)
             debouncedUpdate(false);
           }
         }
@@ -110,20 +106,26 @@ export function useRealtimeSubscription({
               onPlayerUpdate(payload);
             } catch (error) {
               console.error("Error in incremental player update:", error);
-              // Fallback to full reload on error
               debouncedUpdate(true);
+              return;
             }
           }
-          // Always trigger full reload as well (for score updates, etc.)
-          // But incremental update provides instant feedback
-          debouncedUpdate(true);
+          // Score changes are applied above. A full reload is for joins, leaves,
+          // and a username change. Score-only updates stay incremental.
+          if (payload.eventType !== "UPDATE") {
+            debouncedUpdate(true);
+          } else {
+            const next = payload.new as { id?: string; username?: string } | undefined;
+            const current = game.players?.find((player) => player.id === next?.id);
+            if (current && next?.username && current.username !== next.username) {
+              debouncedUpdate(false);
+            }
+          }
         }
       )
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          console.log('✅ Realtime subscription active');
-        } else if (status === 'CHANNEL_ERROR') {
-          console.warn('⚠️ Realtime subscription error, falling back to polling');
+        if (status === 'CHANNEL_ERROR') {
+          console.warn('Realtime subscription error, falling back to polling');
         }
       });
 

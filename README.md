@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TriviYay
 
-## Getting Started
+Host a trivia night from the browser. Players join with a short code. The host writes the questions, runs the timer, and reveals answers. Games can be traditional (fixed points) or wager-style.
 
-First, run the development server:
+## Run it locally
+
+Node 20 or newer.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Create `.env.local` (it is gitignored):
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+KEEPALIVE_SECRET=a_long_random_string
+```
 
-## Learn More
+`NEXT_PUBLIC_SITE_URL` is the absolute origin used for join-link previews. In production set it to the real site, for example `https://your-site.netlify.app`. Without it, share images fall back to a placeholder host.
 
-To learn more about Next.js, take a look at the following resources:
+Restart `npm run dev` after changing `.env.local`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Database
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+New Supabase project: open the SQL editor and run [`supabase/schema.sql`](supabase/schema.sql) once.
 
-## Deploy on Vercel
+That file is the current shape of the database. The `supabase-*.sql` files in the repo root are the incremental changes that were applied to the original project. Do not re-run those on a database that already has the tables. Policies in particular will error if they already exist.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Wager-mode columns (`game_type`, `wager_amounts`, `bonus_max_wager`, `round_number`, `is_bonus`, `wager_slot`, `player_round`, and `player_wager_slots`) are part of `supabase/schema.sql` because the app uses them. They were not checked in as their own migration.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+A free Supabase project pauses after inactivity. `.github/workflows/keepalive.yml` pings `/api/keepalive` every three days. It needs GitHub Actions `SITE_URL` and `KEEPALIVE_SECRET`, and the same `KEEPALIVE_SECRET` in the host's environment.
+
+## Routes
+
+| Path | Who |
+| --- | --- |
+| `/` | Home |
+| `/host` | Create a game |
+| `/host/[code]` | Host controls |
+| `/join` | Enter a code and name |
+| `/play/[code]` | Player phone |
+| `/game/[code]` | Room display (code, question, scores) |
+
+Load-test helpers (`/api/simulate-*` and `dev/simulate-players.html`) respond only when `NODE_ENV` is not production. Open the HTML file directly while `npm run dev` is running; it is not served from the site.
+
+Player and room-board requests do not receive the host password or the answer key. A question's answer is included only after the host reveals it, or after the game ends. The password itself is never sent back; the client only learns whether one is set. This stops casual lookups in the network tab. Database policies are still open, so this is not a lock against someone calling the host view of the game API on purpose.
+
+## Deploy
+
+Netlify, using `netlify.toml`. Set the same environment variables there, with `NEXT_PUBLIC_SITE_URL` pointing at the public URL. `npm run build` is the build command.

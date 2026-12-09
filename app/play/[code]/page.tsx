@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, Suspense } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { getGame, submitAnswer, verifyPlayerSession, leaveGame } from "../../actions";
+import { getGame, getPlayerReveal, submitAnswer, verifyPlayerSession, leaveGame } from "../../actions";
 import { getSessionForGame, saveSession, clearSession } from "@/lib/session";
 import { getOrCreatePersistentPlayerId, getPlayerIdForGame, clearPlayerMapping } from "@/lib/cookies";
 import { getSupabaseClientForRealtime } from "@/lib/db";
@@ -19,6 +19,8 @@ function PlayPageContent() {
   const router = useRouter();
   const code = params.code as string;
   const [game, setGame] = useState<any>(null);
+  const gameRef = useRef(game);
+  gameRef.current = game;
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [textAnswer, setTextAnswer] = useState<string>("");
   const [wager, setWager] = useState<number>(0);
@@ -154,70 +156,7 @@ function PlayPageContent() {
     if (!playerId) return;
     
     try {
-      const gameData = await getGame(code);
-      
-      // Optimization: Cache questions locally since they don't change during gameplay
-      // This reduces egress by reusing cached question data
-      // BUT: Always use fresh questions when timer is active to ensure timer properties are correct
-      const cacheKey = `trivia_questions_${gameData.id}`;
-      const hasActiveTimer = gameData.currentQuestionIndex !== null && 
-        gameData.currentQuestionIndex !== undefined &&
-        gameData.questionStartTime &&
-        gameData.questions?.[gameData.currentQuestionIndex]?.hasTimer;
-      
-      if (typeof window !== 'undefined' && !hasActiveTimer) {
-        // Only use cache if timer is not active (to ensure timer properties are always fresh)
-        const cached = localStorage.getItem(cacheKey);
-        if (cached) {
-          try {
-            const cachedData = JSON.parse(cached);
-            // Use cached questions if game ID matches and we have questions
-            if (cachedData.gameId === gameData.id && cachedData.questions?.length > 0) {
-              // Verify questions haven't changed by comparing count AND order
-              // Check if question IDs and orders match (to detect reordering)
-              const questionsMatch = cachedData.questions.length === gameData.questions.length &&
-                cachedData.questions.every((cachedQ: any, idx: number) => {
-                  const freshQ = gameData.questions[idx];
-                  return cachedQ.id === freshQ.id && cachedQ.questionOrder === freshQ.questionOrder;
-                });
-              
-              if (questionsMatch) {
-                gameData.questions = cachedData.questions;
-              } else {
-                // Questions changed or reordered, update cache
-                localStorage.setItem(cacheKey, JSON.stringify({
-                  gameId: gameData.id,
-                  questions: gameData.questions,
-                }));
-              }
-            } else {
-              // Cache miss or invalid, update cache
-              localStorage.setItem(cacheKey, JSON.stringify({
-                gameId: gameData.id,
-                questions: gameData.questions,
-              }));
-            }
-          } catch (e) {
-            // Cache corrupted, update it
-            localStorage.setItem(cacheKey, JSON.stringify({
-              gameId: gameData.id,
-              questions: gameData.questions,
-            }));
-          }
-        } else {
-          // First load, cache questions
-          localStorage.setItem(cacheKey, JSON.stringify({
-            gameId: gameData.id,
-            questions: gameData.questions,
-          }));
-        }
-      } else if (hasActiveTimer) {
-        // Timer is active - always use fresh questions and update cache
-        localStorage.setItem(cacheKey, JSON.stringify({
-          gameId: gameData.id,
-          questions: gameData.questions,
-        }));
-      }
+      const gameData = await getGame(code, { view: "player", playerId });
       
       // Check if question changed (to reset submitted state)
       const previousQuestionIndex = game?.currentQuestionIndex;
@@ -713,29 +652,9 @@ function PlayPageContent() {
             // Always update questionStartTime if present (critical for timer to work)
             const hasTimerUpdate = newData.question_start_time !== undefined;
             
-            // Debug: log all realtime updates to verify they're working
-            console.log('[Realtime] Game update received:', {
-              answers_revealed: newData.answers_revealed,
-              previous_answers_revealed: game?.answersRevealed,
-              isAnswersRevealed,
-              current_question_index: newData.current_question_index,
-              game_ended: newData.game_ended,
-              timestamp: new Date().toISOString()
-            });
-            
-            // Debug: log timer-related updates
-            if (hasTimerUpdate) {
-              console.log('[Timer] Realtime update:', {
-                question_start_time: newData.question_start_time,
-                current_question_index: newData.current_question_index,
-                previousQuestionStartTime: game?.questionStartTime,
-                hasTimer: game?.questions?.[newData.current_question_index ?? game?.currentQuestionIndex ?? -1]?.hasTimer,
-                timerSeconds: game?.questions?.[newData.current_question_index ?? game?.currentQuestionIndex ?? -1]?.timerSeconds,
-              });
-            }
-            
-            // Optimistically update critical state for instant UI feedback
-            if ((isCritical || hasTimerUpdate) && game) {
+            // Optimistically update critical state for instant UI feedback.
+            // Answer reveal waits for the scored payload so phones do not flash "incorrect".
+            if (!isAnswersRevealed && (isCritical || hasTimerUpdate) && game) {
               setGame((prevGame: any) => {
                 if (!prevGame) return prevGame;
                 const updated: any = {
@@ -768,13 +687,6 @@ function PlayPageContent() {
                       const elapsed = Math.floor((now - serverStartTime) / 1000);
                       const remaining = Math.max(0, currentQuestion.timerSeconds - elapsed);
                       updated.timeRemaining = remaining;
-                      
-                      console.log('[Timer] Optimistic calculation:', {
-                        serverStartTime: newData.question_start_time,
-                        elapsed,
-                        timerSeconds: currentQuestion.timerSeconds,
-                        remaining,
-                      });
                     } else {
                       // Question doesn't have timer or we don't have question data yet
                       // Set to null - loadGame() will update with correct value
@@ -796,22 +708,71 @@ function PlayPageContent() {
               });
             }
             
-            // Load game data immediately for answer reveals (no throttling)
-            // This is critical for player experience - answers must appear instantly
             if (isAnswersRevealed) {
-              console.log('[Realtime] Answer reveal detected - loading immediately (no throttle)');
               lastRealtimeUpdateRef.current = Date.now();
-              // Clear any pending throttled load
               if (loadGameThrottleRef.current) {
                 clearTimeout(loadGameThrottleRef.current);
                 loadGameThrottleRef.current = null;
               }
-              // Load immediately
               lastLoadGameTimeRef.current = Date.now();
-              loadGame();
+              void (async () => {
+                try {
+                  if (!playerId) {
+                    await loadGame();
+                    return;
+                  }
+                  const reveal = await getPlayerReveal(code, playerId);
+                  if (!reveal) {
+                    await loadGame();
+                    return;
+                  }
+                  const latestGame = gameRef.current;
+                  const activeQuestion = latestGame?.currentQuestionIndex != null
+                    ? latestGame.questions?.[latestGame.currentQuestionIndex]
+                    : null;
+                  if (!latestGame || !activeQuestion || activeQuestion.id !== reveal.questionId) {
+                    await loadGame();
+                    return;
+                  }
+                  setGame((prevGame: any) => {
+                    if (!prevGame) return prevGame;
+                    const currentQuestion = prevGame.currentQuestionIndex != null
+                      ? prevGame.questions?.[prevGame.currentQuestionIndex]
+                      : null;
+                    if (!currentQuestion || currentQuestion.id !== reveal.questionId) {
+                      return prevGame;
+                    }
+                    const questions = (prevGame.questions || []).map((q: any) =>
+                      q.id === reveal.questionId
+                        ? {
+                            ...q,
+                            answer: reveal.answer,
+                            fillInBlankAnswer: reveal.fillInBlankAnswer,
+                          }
+                        : q
+                    );
+                    const playerAnswers = (prevGame.playerAnswers || []).filter(
+                      (pa: any) => pa.questionId !== reveal.questionId || pa.playerId !== playerId
+                    );
+                    if (reveal.playerAnswer) {
+                      playerAnswers.push(reveal.playerAnswer);
+                    }
+                    return {
+                      ...prevGame,
+                      answersRevealed: true,
+                      questionStartTime: null,
+                      timeRemaining: null,
+                      questions,
+                      players: reveal.players,
+                      playerAnswers,
+                    };
+                  });
+                } catch (error) {
+                  console.error("Failed to apply answer reveal:", error);
+                  await loadGame();
+                }
+              })();
             } else if (isCritical || (hasTimerUpdate && newData.question_start_time !== null)) {
-              // Other critical updates - use minimal throttle (50ms) for rapid response
-              console.log('[Realtime] Critical update - using minimal throttle (50ms)');
               lastRealtimeUpdateRef.current = Date.now();
               throttledLoadGame(true); // Use critical throttle (50ms)
             } else {
@@ -824,25 +785,8 @@ function PlayPageContent() {
           }
         }
       )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'player_answers',
-          filter: game.questions && game.questions.length > 0 
-            ? `question_id=in.(${game.questions.map((q: any) => q.id).join(',')})`
-            : undefined,
-        },
-        () => {
-          // Player answers changed - less critical, use slow throttle (1000ms)
-          // This significantly reduces calls when multiple players submit answers
-          throttledLoadGame(false);
-        }
-      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          console.log('✅ Realtime subscription active');
           realtimeWorkingRef.current = true;
         } else if (status === 'CHANNEL_ERROR') {
           console.warn('⚠️ Realtime subscription error, falling back to polling');
@@ -859,7 +803,7 @@ function PlayPageContent() {
       }
       supabase.removeChannel(channel);
     };
-  }, [game?.id, verifying, game?.answersRevealed, game?.currentQuestionIndex, game?.gameEnded]);
+  }, [game?.id, verifying, game?.answersRevealed, game?.currentQuestionIndex, game?.gameEnded, playerId, code]);
 
   // Poll for updates when waiting for host actions (fallback if realtime fails)
   useEffect(() => {
@@ -1024,6 +968,7 @@ function PlayPageContent() {
     
     // Only trigger confetti when game just ended
     if (!justEnded) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = confettiCanvasRef.current;
     if (!canvas) return;
 

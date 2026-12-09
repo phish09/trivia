@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { joinGame } from '@/app/actions';
+import { productionNotFound } from '@/lib/devOnly';
 
 export async function POST(request: NextRequest) {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   try {
     const body = await request.json();
     const { code, username } = body;
@@ -48,6 +51,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function OPTIONS() {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   return NextResponse.json(
     {},
     {

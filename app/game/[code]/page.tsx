@@ -26,7 +26,7 @@ export default function GameDisplayPage() {
   useEffect(() => {
     async function loadGame() {
       try {
-        const gameData = await getGame(code);
+        const gameData = await getGame(code, { view: "board" });
         setGame(gameData);
         
         // Get current question if game has started
@@ -94,6 +94,7 @@ export default function GameDisplayPage() {
     
     // Only trigger confetti when game just ended
     if (!justEnded) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = confettiCanvasRef.current;
     if (!canvas) return;
 

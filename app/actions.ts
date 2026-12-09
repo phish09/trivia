@@ -530,7 +530,12 @@ export async function verifyHostPassword(code: string, password: string) {
   return game.host_password === password;
 }
 
-export async function getGame(code: string) {
+export async function getGame(
+  code: string,
+  options?: { view?: "host" | "player" | "board"; playerId?: string }
+) {
+  const view = options?.view ?? "host";
+  const viewerId = options?.playerId;
   const supabase = getSupabaseClient();
 
   const { data: game, error: gameError } = await supabase
@@ -575,20 +580,23 @@ export async function getGame(code: string) {
   // Optimization: Only fetch detailed answers when needed (not when answers are revealed and we only need scores)
   // This reduces egress by ~40-50% when viewing results
   const playerIds = (game.players || []).map((p: any) => p.id);
-  let playerAnswers = null;
-  if (playerIds.length > 0) {
-    // When answers are revealed, we still need answers for display, but we can optimize elsewhere
-    // For now, keep full fetch but this is where we'd add selective fetching if needed
+  const answerPlayerIds = view === "player"
+    ? (viewerId ? [viewerId] : [])
+    : view === "board"
+      ? []
+      : playerIds;
+  let playerAnswersRaw = null;
+  if (answerPlayerIds.length > 0) {
     const { data, error } = await supabase
       .from("player_answers")
       .select("id, player_id, question_id, answer_index, text_answer, is_correct, points_earned, manually_scored, wager, wager_slot, player_round, created_at")
-      .in("player_id", playerIds)
+      .in("player_id", answerPlayerIds)
       .order("created_at", { ascending: false });
     
     if (error) {
       console.error("Error fetching player answers:", error);
     } else {
-      playerAnswers = data;
+      playerAnswersRaw = data;
     }
   }
 
@@ -628,11 +636,71 @@ export async function getGame(code: string) {
     }
   }
 
+  const showAnswerKey = (questionIndex: number) => {
+    if (view === "host") return true;
+    if (game.game_ended) return true;
+    return Boolean(game.answers_revealed) && questionIndex === game.current_question_index;
+  };
+
+  const questions = sortedQuestions.map((q: any, questionIndex: number) => {
+    const visible = showAnswerKey(questionIndex);
+    return {
+      id: q.id,
+      text: q.text,
+      choices: q.is_true_false ? (q.choices && q.choices.length > 0 ? q.choices : ["True", "False"]) : q.choices,
+      answer: visible ? q.answer : null,
+      points: q.points,
+      multiplier: q.multiplier || 1,
+      gameId: q.game_id,
+      questionOrder: q.question_order || 0,
+      isFillInBlank: q.is_fill_in_blank || false,
+      isTrueFalse: q.is_true_false || false,
+      hasTimer: q.has_timer || false,
+      timerSeconds: q.timer_seconds || null,
+      fillInBlankAnswer: visible ? (q.fill_in_blank_answer || null) : null,
+      hasWager: q.has_wager || false,
+      maxWager: q.max_wager || null,
+      roundNumber: q.round_number || null,
+      isBonus: q.is_bonus || false,
+      source: q.source || null,
+    };
+  });
+
+  let playerAnswers = (playerAnswersRaw || []).map((pa: any) => ({
+    playerId: pa.player_id,
+    questionId: pa.question_id,
+    answerIndex: pa.answer_index,
+    textAnswer: pa.text_answer,
+    isCorrect: pa.is_correct,
+    pointsEarned: pa.points_earned,
+    manuallyScored: pa.manually_scored || false,
+    wager: pa.wager || null,
+    wagerSlot: pa.wager_slot || null,
+    playerRound: pa.player_round || null,
+  }));
+
+  if (view === "player") {
+    playerAnswers = viewerId
+      ? playerAnswers.filter((pa) => pa.playerId === viewerId)
+      : [];
+  } else if (view === "board") {
+    playerAnswers = [];
+  }
+
+  if (view !== "host" && !game.answers_revealed && !game.game_ended) {
+    playerAnswers = playerAnswers.map((pa) => ({
+      ...pa,
+      isCorrect: false,
+      pointsEarned: 0,
+    }));
+  }
+
   return {
     id: game.id,
     code: game.code,
     hostName: game.host_name,
-    hostPassword: game.host_password || null,
+    hostPassword: null,
+    hasHostPassword: Boolean(game.host_password),
     createdAt: game.created_at,
     lastActivity: game.last_activity || game.created_at,
     gameStarted: game.game_started || false,
@@ -644,46 +712,91 @@ export async function getGame(code: string) {
     gameType: (game.game_type as 'traditional' | 'wager') || 'traditional',
     wagerAmounts: game.wager_amounts || [2, 4, 6, 8, 10],
     bonusMaxWager: game.bonus_max_wager || 20,
-    questions: sortedQuestions
-      .map((q: any) => ({
-        id: q.id,
-        text: q.text,
-        // Ensure true/false questions always have choices set
-        choices: q.is_true_false ? (q.choices && q.choices.length > 0 ? q.choices : ["True", "False"]) : q.choices,
-        answer: q.answer,
-        points: q.points,
-        multiplier: q.multiplier || 1,
-        gameId: q.game_id,
-        questionOrder: q.question_order || 0,
-        isFillInBlank: q.is_fill_in_blank || false,
-        isTrueFalse: q.is_true_false || false,
-        hasTimer: q.has_timer || false,
-        timerSeconds: q.timer_seconds || null,
-        fillInBlankAnswer: q.fill_in_blank_answer || null,
-        hasWager: q.has_wager || false,
-        maxWager: q.max_wager || null,
-        roundNumber: q.round_number || null,
-        isBonus: q.is_bonus || false,
-        source: q.source || null,
-      })),
+    questions,
     players: (playersWithScores || []).map((p: DatabasePlayer) => ({
       id: p.id,
       username: p.username,
       score: p.score || 0,
       gameId: p.game_id,
     })),
-    playerAnswers: (playerAnswers || []).map((pa: any) => ({
-      playerId: pa.player_id,
-      questionId: pa.question_id,
-      answerIndex: pa.answer_index,
-      textAnswer: pa.text_answer,
-      isCorrect: pa.is_correct,
-      pointsEarned: pa.points_earned,
-      manuallyScored: pa.manually_scored || false,
-      wager: pa.wager || null,
-      wagerSlot: pa.wager_slot || null,
-      playerRound: pa.player_round || null,
+    playerAnswers,
+  };
+}
+
+export async function getPlayerReveal(code: string, playerId: string) {
+  const supabase = getSupabaseClient();
+  const { data: game, error } = await supabase
+    .from("games")
+    .select("id, answers_revealed, current_question_index")
+    .eq("code", code)
+    .single();
+
+  if (error || !game || !game.answers_revealed) {
+    return null;
+  }
+
+  const [{ data: questions, error: questionsError }, { data: players, error: playersError }] = await Promise.all([
+    supabase
+      .from("questions")
+      .select("id, answer, fill_in_blank_answer, question_order")
+      .eq("game_id", game.id)
+      .order("question_order", { ascending: true }),
+    supabase
+      .from("players")
+      .select("id, username, score, game_id")
+      .eq("game_id", game.id)
+      .order("score", { ascending: false }),
+  ]);
+
+  if (questionsError || playersError) {
+    return null;
+  }
+
+  const sorted = [...(questions || [])].sort((a, b) => {
+    const orderA = a.question_order ?? 999999;
+    const orderB = b.question_order ?? 999999;
+    return orderA - orderB;
+  });
+  const current = game.current_question_index != null
+    ? sorted[game.current_question_index]
+    : null;
+
+  let playerAnswer = null;
+  if (current) {
+    const { data, error: answerError } = await supabase
+      .from("player_answers")
+      .select("player_id, question_id, answer_index, text_answer, is_correct, points_earned, manually_scored, wager, wager_slot, player_round")
+      .eq("player_id", playerId)
+      .eq("question_id", current.id)
+      .maybeSingle();
+    if (answerError) return null;
+    if (data) {
+      playerAnswer = {
+        playerId: data.player_id,
+        questionId: data.question_id,
+        answerIndex: data.answer_index,
+        textAnswer: data.text_answer,
+        isCorrect: data.is_correct,
+        pointsEarned: data.points_earned,
+        manuallyScored: data.manually_scored || false,
+        wager: data.wager || null,
+        wagerSlot: data.wager_slot || null,
+        playerRound: data.player_round || null,
+      };
+    }
+  }
+
+  return {
+    questionId: current?.id ?? null,
+    answer: current?.answer ?? null,
+    fillInBlankAnswer: current?.fill_in_blank_answer ?? null,
+    players: (players || []).map((p) => ({
+      id: p.id,
+      username: p.username,
+      score: p.score || 0,
+      gameId: p.game_id,
     })),
+    playerAnswer,
   };
 }
 
@@ -839,6 +952,36 @@ async function updatePlayerWagerSlots(playerId: string, gameId: string, roundNum
   }
 }
 
+async function persistRevealScores(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  answerRows: Array<{
+    id: string;
+    player_id: string;
+    question_id: string;
+    is_correct: boolean;
+    points_earned: number;
+  }>,
+  scoreRows: Array<{
+    id: string;
+    username: string;
+    game_id: string;
+    score: number;
+  }>
+) {
+  if (answerRows.length > 0) {
+    const { error } = await supabase
+      .from("player_answers")
+      .upsert(answerRows, { onConflict: "id", defaultToNull: false });
+    if (error) throw new Error(error.message);
+  }
+  if (scoreRows.length > 0) {
+    const { error } = await supabase
+      .from("players")
+      .upsert(scoreRows, { onConflict: "id", defaultToNull: false });
+    if (error) throw new Error(error.message);
+  }
+}
+
 export async function revealAnswers(gameId: string, questionId: string) {
   const supabase = getSupabaseClient();
   // Get the question
@@ -887,59 +1030,18 @@ export async function revealAnswers(gameId: string, questionId: string) {
     const playerIds = answers.map(a => a.player_id).filter((id, index, self) => self.indexOf(id) === index);
     const { data: players } = await supabase
       .from("players")
-      .select("id, score")
+      .select("id, username, score, game_id")
       .in("id", playerIds);
     
-    const playerScores = new Map((players || []).map(p => [p.id, p.score || 0]));
+    const playersById = new Map((players || []).map(p => [p.id, p]));
     
-    // For fill-in-the-blank questions, we need to ensure manually scored answers preserve their status
-    // We explicitly do NOT update is_correct or points_earned for manually_scored answers
-    // Only set defaults for answers that haven't been manually scored yet
-    const defaultAnswerUpdates: Array<{ id: string; is_correct: boolean; points_earned: number; manually_scored: boolean }> = [];
-    
-    for (const answer of answers) {
-      if (!answer.manually_scored) {
-        // If answer hasn't been manually scored, set default values (0 points, incorrect)
-        // This ensures all answers have a status when revealed
-        defaultAnswerUpdates.push({
-          id: answer.id,
-          is_correct: false,
-          points_earned: 0,
-          manually_scored: false,
-        });
-      }
-      // If manually_scored is true, we explicitly do NOT touch is_correct or points_earned
-      // These were set by manuallyAwardPoints and must be preserved exactly as-is
-    }
-    
-    // OPTIMIZATION: Parallel update defaults for unscored answers
-    if (defaultAnswerUpdates.length > 0) {
-      const updatePromises = defaultAnswerUpdates.map(update =>
-        supabase
-          .from("player_answers")
-          .update({
-            is_correct: update.is_correct,
-            points_earned: update.points_earned,
-            manually_scored: update.manually_scored,
-          })
-          .eq("id", update.id)
-      );
-      
-      const results = await Promise.all(updatePromises);
-      const errors = results.filter(r => r.error != null);
-      if (errors.length > 0 && errors[0]?.error) {
-        throw new Error(`Failed to update default answers: ${errors[0].error.message}`);
-      }
-    }
-    
-    // Now update player scores based on the points_earned values
-    // This is when scores should actually change for fill-in-the-blank questions
-    const answerUpdates: Array<{ id: string; points_earned: number }> = [];
-    const scoreUpdates: Array<{ id: string; score: number }> = [];
+    // Fill-in-the-blank points were set by the host. Unscored answers count as incorrect.
+    const answerUpdates: Array<{ id: string; player_id: string; question_id: string; is_correct: boolean; points_earned: number }> = [];
+    const scoreUpdates: Array<{ id: string; username: string; game_id: string; score: number }> = [];
     
     for (const answer of answers) {
       const basePointsEarned = answer.points_earned || 0;
-      const isCorrect = answer.is_correct || false;
+      const isCorrect = answer.manually_scored ? Boolean(answer.is_correct) : false;
       
       // Calculate final points earned based on game type
       let finalPointsEarned = 0;
@@ -982,56 +1084,29 @@ export async function revealAnswers(gameId: string, questionId: string) {
         }
       }
       
-      const currentScore = playerScores.get(answer.player_id) || 0;
+      const currentPlayer = playersById.get(answer.player_id);
+      const currentScore = currentPlayer?.score || 0;
       // For fill-in-the-blank, we add the final points earned (accounting for wagering)
       // Since this is the first time scores are being applied, we just add the points
       const newScore = currentScore + finalPointsEarned;
 
-      // Collect updates for batch processing
       answerUpdates.push({
         id: answer.id,
+        player_id: answer.player_id,
+        question_id: questionId,
+        is_correct: isCorrect,
         points_earned: finalPointsEarned,
       });
       
       scoreUpdates.push({
         id: answer.player_id,
+        username: currentPlayer?.username || "Player",
+        game_id: gameId,
         score: newScore,
       });
     }
-    
-    // OPTIMIZATION: Parallel update all player answers
-    if (answerUpdates.length > 0) {
-      const updatePromises = answerUpdates.map(update =>
-        supabase
-          .from("player_answers")
-          .update({
-            points_earned: update.points_earned,
-          })
-          .eq("id", update.id)
-      );
-      
-      const results = await Promise.all(updatePromises);
-      const errors = results.filter(r => r.error != null);
-      if (errors.length > 0 && errors[0]?.error) {
-        throw new Error(`Failed to update some answers: ${errors[0].error.message}`);
-      }
-    }
-    
-    // OPTIMIZATION: Parallel update all player scores
-    if (scoreUpdates.length > 0) {
-      const updatePromises = scoreUpdates.map(update =>
-        supabase
-          .from("players")
-          .update({ score: update.score })
-          .eq("id", update.id)
-      );
-      
-      const results = await Promise.all(updatePromises);
-      const errors = results.filter(r => r.error != null);
-      if (errors.length > 0 && errors[0]?.error) {
-        throw new Error(`Failed to update some scores: ${errors[0].error.message}`);
-      }
-    }
+
+    await persistRevealScores(supabase, answerUpdates, scoreUpdates);
     
     // Mark answers as revealed - manually scored answers keep their is_correct and points_earned values
     // The is_correct boolean from manuallyAwardPoints is preserved and sent to players
@@ -1054,14 +1129,14 @@ export async function revealAnswers(gameId: string, questionId: string) {
   const playerIds = answers.map(a => a.player_id).filter((id, index, self) => self.indexOf(id) === index);
   const { data: players } = await supabase
     .from("players")
-    .select("id, score")
+    .select("id, username, score, game_id")
     .in("id", playerIds);
   
-  const playerScores = new Map((players || []).map(p => [p.id, p.score || 0]));
+  const playersById = new Map((players || []).map(p => [p.id, p]));
   
   // Calculate all updates in memory first
-  const answerUpdates: Array<{ id: string; is_correct: boolean; points_earned: number }> = [];
-  const scoreUpdates: Array<{ id: string; score: number }> = [];
+  const answerUpdates: Array<{ id: string; player_id: string; question_id: string; is_correct: boolean; points_earned: number }> = [];
+  const scoreUpdates: Array<{ id: string; username: string; game_id: string; score: number }> = [];
   const basePoints = question.points * (question.multiplier || 1);
   
   for (const answer of answers) {
@@ -1113,57 +1188,28 @@ export async function revealAnswers(gameId: string, questionId: string) {
       }
     }
 
-    const currentScore = playerScores.get(answer.player_id) || 0;
+    const currentPlayer = playersById.get(answer.player_id);
+    const currentScore = currentPlayer?.score || 0;
     const previousPoints = answer.points_earned || 0;
     const newScore = currentScore - previousPoints + pointsEarned;
 
-    // Collect updates for batch processing
     answerUpdates.push({
       id: answer.id,
+      player_id: answer.player_id,
+      question_id: questionId,
       is_correct: isCorrect,
       points_earned: pointsEarned,
     });
     
     scoreUpdates.push({
       id: answer.player_id,
+      username: currentPlayer?.username || "Player",
+      game_id: gameId,
       score: newScore,
     });
   }
-  
-  // OPTIMIZATION: Parallel update all player answers (much faster than sequential)
-  if (answerUpdates.length > 0) {
-    const updatePromises = answerUpdates.map(update =>
-      supabase
-        .from("player_answers")
-        .update({
-          is_correct: update.is_correct,
-          points_earned: update.points_earned,
-        })
-        .eq("id", update.id)
-    );
-    
-    const results = await Promise.all(updatePromises);
-    const errors = results.filter(r => r.error != null);
-    if (errors.length > 0 && errors[0]?.error) {
-      throw new Error(`Failed to update some answers: ${errors[0].error.message}`);
-    }
-  }
-  
-  // OPTIMIZATION: Parallel update all player scores (much faster than sequential)
-  if (scoreUpdates.length > 0) {
-    const updatePromises = scoreUpdates.map(update =>
-      supabase
-        .from("players")
-        .update({ score: update.score })
-        .eq("id", update.id)
-    );
-    
-    const results = await Promise.all(updatePromises);
-    const errors = results.filter(r => r.error != null);
-    if (errors.length > 0 && errors[0]?.error) {
-      throw new Error(`Failed to update some scores: ${errors[0].error.message}`);
-    }
-  }
+
+  await persistRevealScores(supabase, answerUpdates, scoreUpdates);
 
   // Mark answers as revealed and clear timer start time
   const { error } = await supabase

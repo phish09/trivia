@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { submitAnswer } from '@/app/actions';
+import { productionNotFound } from '@/lib/devOnly';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -8,6 +9,8 @@ const corsHeaders = {
 };
 
 export async function POST(request: NextRequest) {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   try {
     const body = await request.json();
     const { playerId, questionId, answerIndex, textAnswer, wager, wagerSlot, playerRound } = body;
@@ -39,5 +42,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function OPTIONS() {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   return NextResponse.json({}, { headers: corsHeaders });
 }
