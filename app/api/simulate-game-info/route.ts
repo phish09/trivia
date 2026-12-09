@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getGame } from '@/app/actions';
+import { productionNotFound } from '@/lib/devOnly';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -8,6 +9,8 @@ const corsHeaders = {
 };
 
 export async function GET(request: NextRequest) {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   try {
     const searchParams = request.nextUrl.searchParams;
     const code = searchParams.get('code');
@@ -31,5 +34,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function OPTIONS() {
+  const hidden = productionNotFound();
+  if (hidden) return hidden;
   return NextResponse.json({}, { headers: corsHeaders });
 }

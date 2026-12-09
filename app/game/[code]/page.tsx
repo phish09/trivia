@@ -26,7 +26,7 @@ export default function GameDisplayPage() {
   useEffect(() => {
     async function loadGame() {
       try {
-        const gameData = await getGame(code);
+        const gameData = await getGame(code, { view: "board" });
         setGame(gameData);
         
         // Get current question if game has started

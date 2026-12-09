@@ -6,7 +6,7 @@ export interface Question {
   id: string;
   text: string;
   choices: string[];
-  answer: number;
+  answer: number | null;
   points: number;
   multiplier: number;
   gameId: string;
@@ -68,6 +68,7 @@ export interface Game {
   code: string;
   hostName: string;
   hostPassword: string | null;
+  hasHostPassword: boolean;
   createdAt: string;
   lastActivity: string;
   gameStarted: boolean;

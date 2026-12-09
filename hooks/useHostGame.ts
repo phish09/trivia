@@ -56,7 +56,6 @@ export function useHostGame({ code }: UseHostGameOptions): UseHostGameReturn {
         // Player joined - add to list if not already present
         const playerExists = prevGame.players?.some((p: any) => p.id === newPlayer.id);
         if (!playerExists) {
-          console.log('[Realtime] Player joined:', newPlayer.username);
           return {
             ...prevGame,
             players: [
@@ -74,7 +73,6 @@ export function useHostGame({ code }: UseHostGameOptions): UseHostGameReturn {
         // Player updated (e.g., score changed, username changed)
         const playerIndex = prevGame.players?.findIndex((p: any) => p.id === newPlayer.id);
         if (playerIndex !== undefined && playerIndex >= 0) {
-          console.log('[Realtime] Player updated:', newPlayer.username, 'score:', newPlayer.score);
           return {
             ...prevGame,
             players: prevGame.players.map((p: any, idx: number) =>
@@ -90,7 +88,6 @@ export function useHostGame({ code }: UseHostGameOptions): UseHostGameReturn {
         }
       } else if (eventType === 'DELETE' && oldPlayer) {
         // Player left - remove from list
-        console.log('[Realtime] Player left:', oldPlayer.username);
         return {
           ...prevGame,
           players: (prevGame.players || []).filter((p: any) => p.id !== oldPlayer.id),
@@ -134,7 +131,7 @@ export function useHostGame({ code }: UseHostGameOptions): UseHostGameReturn {
     try {
       const gameData = await getGame(code);
       // If game has a password and we haven't verified, show prompt
-      if (gameData.hostPassword && !storedPassword) {
+      if (gameData.hasHostPassword && !storedPassword) {
         setPasswordPrompt(true);
       } else {
         // No password required or already verified

@@ -53,26 +53,6 @@ export default function RootLayout({
     { type: 'square', color: brandColors[0], left: '75%', top: '5%', delay: '5s' },
     { type: 'circle', color: brandColors[1], left: '50%', top: '25%', delay: '1.5s' },
     { type: 'x', color: brandColors[2], left: '90%', top: '50%', delay: '3.5s' },
-    { type: 'triangle', color: brandColors[3], left: '25%', top: '40%', delay: '2.5s' },
-    { type: 'square', color: brandColors[4], left: '60%', top: '80%', delay: '4.5s' },
-    { type: 'circle', color: brandColors[0], left: '40%', top: '5%', delay: '0.5s' },
-    { type: 'x', color: brandColors[1], left: '70%', top: '35%', delay: '2.2s' },
-    { type: 'triangle', color: brandColors[2], left: '20%', top: '20%', delay: '1.2s' },
-    { type: 'square', color: brandColors[3], left: '95%', top: '30%', delay: '3.2s' },
-    { type: 'circle', color: brandColors[4], left: '8%', top: '45%', delay: '0.8s' },
-    { type: 'x', color: brandColors[0], left: '65%', top: '10%', delay: '2.8s' },
-    { type: 'triangle', color: brandColors[1], left: '30%', top: '65%', delay: '4.2s' },
-    { type: 'square', color: brandColors[2], left: '55%', top: '90%', delay: '1.8s' },
-    { type: 'circle', color: brandColors[3], left: '12%', top: '75%', delay: '3.8s' },
-    { type: 'x', color: brandColors[4], left: '88%', top: '60%', delay: '0.3s' },
-    { type: 'triangle', color: brandColors[0], left: '45%', top: '50%', delay: '2.3s' },
-    { type: 'square', color: brandColors[1], left: '35%', top: '15%', delay: '4.8s' },
-    { type: 'circle', color: brandColors[2], left: '72%', top: '45%', delay: '1.3s' },
-    { type: 'x', color: brandColors[3], left: '18%', top: '30%', delay: '3.3s' },
-    { type: 'triangle', color: brandColors[4], left: '82%', top: '85%', delay: '0.7s' },
-    { type: 'square', color: brandColors[0], left: '50%', top: '70%', delay: '2.7s' },
-    { type: 'circle', color: brandColors[1], left: '28%', top: '55%', delay: '4.7s' },
-    { type: 'x', color: brandColors[2], left: '62%', top: '20%', delay: '1.7s' },
   ];
 
   return (
@@ -80,8 +60,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${fredoka.variable} antialiased bg-primary relative`}
       >
-        {/* Floating Background Shapes */}
-        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
           {shapes.map((shape, index) => {
             const animationClass = index % 3 === 0 ? 'animate-float' : index % 3 === 1 ? 'animate-float-slow' : 'animate-float-fast';
             const size = 40 + (index % 4) * 10; // Vary sizes between 40-70px
