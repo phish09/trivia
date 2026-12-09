@@ -102,3 +102,29 @@ CREATE POLICY "Allow all operations on players" ON players FOR ALL USING (true) 
 CREATE POLICY "Allow all operations on questions" ON questions FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all operations on player_answers" ON player_answers FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow all operations on player_wager_slots" ON player_wager_slots FOR ALL USING (true) WITH CHECK (true);
+
+-- The host and player clients subscribe to these three tables.
+DO $$
+DECLARE
+  realtime_table text;
+BEGIN
+  FOREACH realtime_table IN ARRAY ARRAY['games', 'players', 'player_answers']
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = realtime_table
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE %I', realtime_table);
+    END IF;
+  END LOOP;
+END $$;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  games,
+  players,
+  questions,
+  player_answers,
+  player_wager_slots
+TO anon;

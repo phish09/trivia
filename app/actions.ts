@@ -735,7 +735,7 @@ export async function getPlayerReveal(code: string, playerId: string) {
     return null;
   }
 
-  const [{ data: questions }, { data: players }] = await Promise.all([
+  const [{ data: questions, error: questionsError }, { data: players, error: playersError }] = await Promise.all([
     supabase
       .from("questions")
       .select("id, answer, fill_in_blank_answer, question_order")
@@ -748,6 +748,10 @@ export async function getPlayerReveal(code: string, playerId: string) {
       .order("score", { ascending: false }),
   ]);
 
+  if (questionsError || playersError) {
+    return null;
+  }
+
   const sorted = [...(questions || [])].sort((a, b) => {
     const orderA = a.question_order ?? 999999;
     const orderB = b.question_order ?? 999999;
@@ -759,12 +763,13 @@ export async function getPlayerReveal(code: string, playerId: string) {
 
   let playerAnswer = null;
   if (current) {
-    const { data } = await supabase
+    const { data, error: answerError } = await supabase
       .from("player_answers")
       .select("player_id, question_id, answer_index, text_answer, is_correct, points_earned, manually_scored, wager, wager_slot, player_round")
       .eq("player_id", playerId)
       .eq("question_id", current.id)
       .maybeSingle();
+    if (answerError) return null;
     if (data) {
       playerAnswer = {
         playerId: data.player_id,
@@ -963,21 +968,17 @@ async function persistRevealScores(
     score: number;
   }>
 ) {
-  const writes = [];
   if (answerRows.length > 0) {
-    writes.push(
-      supabase.from("player_answers").upsert(answerRows, { onConflict: "id", defaultToNull: false })
-    );
+    const { error } = await supabase
+      .from("player_answers")
+      .upsert(answerRows, { onConflict: "id", defaultToNull: false });
+    if (error) throw new Error(error.message);
   }
   if (scoreRows.length > 0) {
-    writes.push(
-      supabase.from("players").upsert(scoreRows, { onConflict: "id", defaultToNull: false })
-    );
-  }
-  const results = await Promise.all(writes);
-  const failed = results.find((result) => result.error);
-  if (failed?.error) {
-    throw new Error(failed.error.message);
+    const { error } = await supabase
+      .from("players")
+      .upsert(scoreRows, { onConflict: "id", defaultToNull: false });
+    if (error) throw new Error(error.message);
   }
 }
 

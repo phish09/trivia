@@ -14,6 +14,7 @@ export function useConfetti(trigger: boolean, canvasRef: React.RefObject<HTMLCan
 
     // Only trigger confetti when condition just became true
     if (!justTriggered) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;

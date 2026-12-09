@@ -110,9 +110,16 @@ export function useRealtimeSubscription({
               return;
             }
           }
-          // Score changes are applied above. A full reload is for joins and leaves.
+          // Score changes are applied above. A full reload is for joins, leaves,
+          // and a username change. Score-only updates stay incremental.
           if (payload.eventType !== "UPDATE") {
             debouncedUpdate(true);
+          } else {
+            const next = payload.new as { id?: string; username?: string } | undefined;
+            const current = game.players?.find((player) => player.id === next?.id);
+            if (current && next?.username && current.username !== next.username) {
+              debouncedUpdate(false);
+            }
           }
         }
       )

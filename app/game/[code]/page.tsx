@@ -94,6 +94,7 @@ export default function GameDisplayPage() {
     
     // Only trigger confetti when game just ended
     if (!justEnded) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = confettiCanvasRef.current;
     if (!canvas) return;
 

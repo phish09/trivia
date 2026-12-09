@@ -725,7 +725,17 @@ function PlayPageContent() {
                     return;
                   }
                   setGame((prevGame: any) => {
-                    if (!prevGame) return prevGame;
+                    if (!prevGame) {
+                      queueMicrotask(() => { void loadGame(); });
+                      return prevGame;
+                    }
+                    const activeQuestion = prevGame.currentQuestionIndex != null
+                      ? prevGame.questions?.[prevGame.currentQuestionIndex]
+                      : null;
+                    if (!activeQuestion || activeQuestion.id !== reveal.questionId) {
+                      queueMicrotask(() => { void loadGame(); });
+                      return prevGame;
+                    }
                     const questions = (prevGame.questions || []).map((q: any) =>
                       q.id === reveal.questionId
                         ? {
@@ -741,6 +751,10 @@ function PlayPageContent() {
                     if (reveal.playerAnswer) {
                       playerAnswers.push(reveal.playerAnswer);
                     }
+                    queueMicrotask(() => {
+                      setSubmitted(false);
+                      setScreenReaderAnnouncement("");
+                    });
                     return {
                       ...prevGame,
                       answersRevealed: true,
@@ -751,8 +765,6 @@ function PlayPageContent() {
                       playerAnswers,
                     };
                   });
-                  setSubmitted(false);
-                  setScreenReaderAnnouncement("");
                 } catch (error) {
                   console.error("Failed to apply answer reveal:", error);
                   await loadGame();
@@ -954,6 +966,7 @@ function PlayPageContent() {
     
     // Only trigger confetti when game just ended
     if (!justEnded) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = confettiCanvasRef.current;
     if (!canvas) return;
 
