@@ -19,6 +19,8 @@ function PlayPageContent() {
   const router = useRouter();
   const code = params.code as string;
   const [game, setGame] = useState<any>(null);
+  const gameRef = useRef(game);
+  gameRef.current = game;
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [textAnswer, setTextAnswer] = useState<string>("");
   const [wager, setWager] = useState<number>(0);
@@ -724,16 +726,20 @@ function PlayPageContent() {
                     await loadGame();
                     return;
                   }
+                  const latestGame = gameRef.current;
+                  const activeQuestion = latestGame?.currentQuestionIndex != null
+                    ? latestGame.questions?.[latestGame.currentQuestionIndex]
+                    : null;
+                  if (!latestGame || !activeQuestion || activeQuestion.id !== reveal.questionId) {
+                    await loadGame();
+                    return;
+                  }
                   setGame((prevGame: any) => {
-                    if (!prevGame) {
-                      queueMicrotask(() => { void loadGame(); });
-                      return prevGame;
-                    }
-                    const activeQuestion = prevGame.currentQuestionIndex != null
+                    if (!prevGame) return prevGame;
+                    const currentQuestion = prevGame.currentQuestionIndex != null
                       ? prevGame.questions?.[prevGame.currentQuestionIndex]
                       : null;
-                    if (!activeQuestion || activeQuestion.id !== reveal.questionId) {
-                      queueMicrotask(() => { void loadGame(); });
+                    if (!currentQuestion || currentQuestion.id !== reveal.questionId) {
                       return prevGame;
                     }
                     const questions = (prevGame.questions || []).map((q: any) =>
@@ -751,10 +757,6 @@ function PlayPageContent() {
                     if (reveal.playerAnswer) {
                       playerAnswers.push(reveal.playerAnswer);
                     }
-                    queueMicrotask(() => {
-                      setSubmitted(false);
-                      setScreenReaderAnnouncement("");
-                    });
                     return {
                       ...prevGame,
                       answersRevealed: true,

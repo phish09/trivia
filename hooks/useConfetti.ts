@@ -14,7 +14,8 @@ export function useConfetti(trigger: boolean, canvasRef: React.RefObject<HTMLCan
 
     // Only trigger confetti when condition just became true
     if (!justTriggered) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (motionQuery.matches) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -58,13 +59,25 @@ export function useConfetti(trigger: boolean, canvasRef: React.RefObject<HTMLCan
       });
     }
 
-    let animationFrame: number;
+    let animationFrame = 0;
+    let startTimer = 0;
+    let stopped = false;
+    const stopAnimation = () => {
+      stopped = true;
+      window.clearTimeout(startTimer);
+      if (animationFrame) cancelAnimationFrame(animationFrame);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    };
+    const onMotionChange = () => {
+      if (motionQuery.matches) stopAnimation();
+    };
+    motionQuery.addEventListener("change", onMotionChange);
     const startTime = Date.now();
     const confettiCreationDuration = 5000; // Stop creating new confetti after 5 seconds
     const maxAnimationDuration = 15000; // Maximum animation duration (15 seconds to let all fall)
 
     function draw() {
-      if (!ctx || !canvas) return;
+      if (stopped || !ctx || !canvas) return;
 
       const currentTime = Date.now();
       const elapsed = currentTime - startTime;
@@ -118,15 +131,14 @@ export function useConfetti(trigger: boolean, canvasRef: React.RefObject<HTMLCan
     }
 
     // Start animation after a short delay
-    setTimeout(() => {
-      draw();
+    startTimer = window.setTimeout(() => {
+      if (!stopped) draw();
     }, 100);
 
     return () => {
+      motionQuery.removeEventListener("change", onMotionChange);
       window.removeEventListener('resize', resizeCanvas);
-      if (animationFrame) {
-        cancelAnimationFrame(animationFrame);
-      }
+      stopAnimation();
     };
   }, [trigger, canvasRef]);
 }
